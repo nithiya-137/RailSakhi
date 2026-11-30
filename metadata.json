@@ -1,0 +1,10 @@
+{
+  "name": "Remix RailSakhi",
+  "description": "Your Journey. Your Language. Your Sakhi. Voice-first multilingual railway journey companion.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

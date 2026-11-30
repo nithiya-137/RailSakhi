@@ -1,0 +1,329 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', 'Noto Sans Devanagari', 'Noto Sans Tamil', sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Tamil', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #030816;
+    color: #f8fafc;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  html.a11y-large-text {
+    font-size: 18.5px;
+  }
+
+  html.a11y-high-contrast body {
+    background-color: #000000 !important;
+    color: #ffffff !important;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  /* Optical adjustments for Tamil and Devanagari scripts so tall ascenders/vowel signs never clip */
+  html[lang="ta"] h1,
+  html[lang="ta"] h2,
+  html[lang="ta"] h3,
+  html[lang="ta"] .font-display,
+  html[lang="hi"] h1,
+  html[lang="hi"] h2,
+  html[lang="hi"] h3,
+  html[lang="hi"] .font-display {
+    letter-spacing: 0em;
+    line-height: 1.32;
+  }
+
+  html[lang="ta"] body,
+  html[lang="hi"] body {
+    line-height: 1.65;
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 3px solid #22d3ee;
+    outline-offset: 2px;
+  }
+}
+
+/* Architectural elevated card surface with aqua/indigo catchlight */
+.surface-card {
+  background: linear-gradient(165deg, rgba(13, 25, 58, 0.94) 0%, rgba(5, 11, 28, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(125, 211, 252, 0.18),
+    0 20px 48px -18px rgba(0, 0, 0, 0.8);
+}
+
+.scroll-container-gpu {
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+/* Layered glassmorphic hero panel with restrained presence over 3D railway scene */
+@keyframes heroGlowBreath {
+  0%, 100% {
+    opacity: 0.65;
+    transform: translate3d(0, 0, 0) scale3d(0.98, 0.98, 1);
+  }
+  50% {
+    opacity: 0.92;
+    transform: translate3d(5px, -3px, 0) scale3d(1.04, 1.04, 1);
+  }
+}
+
+@keyframes heroSheenDrift {
+  0%, 100% {
+    opacity: 0.24;
+    transform: translate3d(-6%, -3%, 0);
+  }
+  50% {
+    opacity: 0.44;
+    transform: translate3d(6%, 3%, 0);
+  }
+}
+
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scale3d(1, 0.28, 1);
+  }
+  50% {
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes orbListenRipple {
+  0% {
+    opacity: 0.65;
+    transform: scale3d(0.94, 0.94, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(1.36, 1.36, 1);
+  }
+}
+
+@keyframes orbOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes scrollCueBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(0, 4px, 0);
+    opacity: 1;
+  }
+}
+
+.hero-cyan-halo {
+  background:
+    radial-gradient(
+      ellipse 70% 66% at 34% 44%,
+      rgba(34, 211, 238, 0.22) 0%,
+      rgba(99, 102, 241, 0.16) 46%,
+      rgba(3, 8, 22, 0) 78%
+    );
+  animation: heroGlowBreath 7s ease-in-out infinite;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.hero-glass-surface {
+  position: relative;
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  background:
+    radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.1) 0%, rgba(34, 211, 238, 0) 52%),
+    radial-gradient(circle at 86% 86%, rgba(129, 140, 248, 0.12) 0%, rgba(129, 140, 248, 0) 54%),
+    linear-gradient(150deg, rgba(4, 12, 32, 0.78) 0%, rgba(3, 9, 24, 0.84) 55%, rgba(2, 6, 18, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(224, 242, 254, 0.34),
+    inset 0 0 28px rgba(56, 189, 248, 0.07),
+    0 24px 72px rgba(0, 0, 0, 0.68),
+    0 0 42px rgba(34, 211, 238, 0.12);
+  transform: translate3d(0, 0, 0);
+}
+
+.hero-glass-surface::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: calc(1rem - 1px);
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(165, 243, 252, 0.58) 0%,
+    rgba(56, 189, 248, 0.2) 38%,
+    rgba(129, 140, 248, 0.36) 76%,
+    rgba(186, 230, 253, 0.28) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hero-glass-sheen {
+  background: radial-gradient(
+    circle at 28% 22%,
+    rgba(103, 232, 249, 0.13) 0%,
+    rgba(129, 140, 248, 0.06) 44%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  animation: heroSheenDrift 9s ease-in-out infinite;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.hero-kicker {
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.hero-headline {
+  font-size: clamp(1.95rem, 3.3vw, 3.1rem);
+  font-weight: 800;
+  line-height: 1.18;
+  padding-bottom: 0.08em;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform 380ms cubic-bezier(0.16, 1, 0.3, 1);
+  text-shadow:
+    0 2px 14px rgba(2, 6, 23, 0.96),
+    0 10px 30px rgba(3, 8, 22, 0.82);
+}
+
+html[lang="ta"] .hero-headline,
+html[lang="hi"] .hero-headline {
+  font-size: clamp(1.75rem, 2.9vw, 2.75rem);
+  line-height: 1.32;
+  letter-spacing: 0;
+}
+
+.hero-headline:hover {
+  transform: translate3d(0, -1px, 0) scale3d(1.01, 1.01, 1);
+}
+
+.hero-headline-accent {
+  display: inline-block;
+  padding-block: 0.14em;
+  background: linear-gradient(118deg, #ffffff 0%, #a5f3fc 42%, #38bdf8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 18px rgba(34, 211, 238, 0.52));
+}
+
+.hero-supporting {
+  font-size: clamp(0.95rem, 1.15vw, 1.08rem);
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: 0.008em;
+  color: #f1f5f9;
+  text-shadow: 0 1px 8px rgba(2, 6, 23, 0.85);
+}
+
+.hero-sublabel {
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.voice-wave-bar {
+  transform-origin: center bottom;
+  will-change: transform;
+  animation: wavePulse 1.15s ease-in-out infinite;
+}
+
+.orb-listen-ripple {
+  animation: orbListenRipple 1.75s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.orb-orbit-spin {
+  animation: orbOrbitSpin 2.8s linear infinite;
+  will-change: transform;
+}
+
+.scroll-cue-bob {
+  animation: scrollCueBob 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Compact glassmorphism surface for 3D toolbar (no backdrop-filter over WebGL canvas) */
+.dock-glass-surface {
+  border: 1px solid rgba(165, 243, 252, 0.24);
+  background: linear-gradient(180deg, rgba(8, 20, 48, 0.92) 0%, rgba(4, 10, 26, 0.95) 100%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(224, 242, 254, 0.26),
+    0 18px 42px rgba(0, 0, 0, 0.72),
+    0 0 28px rgba(34, 211, 238, 0.1);
+}
+
+/* High contrast mode overrides for clear accessibility without breaking buttons */
+html.a11y-high-contrast .surface-card,
+html.a11y-high-contrast .hero-glass-surface,
+html.a11y-high-contrast .dock-glass-surface {
+  background: #050505 !important;
+  border-color: #38bdf8 !important;
+  border-width: 2px !important;
+}
+
+html.a11y-high-contrast .hero-headline-accent {
+  background: none !important;
+  color: #67e8f9 !important;
+  filter: none !important;
+}
+
+html.a11y-high-contrast .surface-muted {
+  color: #f1f5f9 !important;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #060b18;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
