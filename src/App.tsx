@@ -245,6 +245,7 @@ export default function App() {
   );
 
   const handleSubmitText = (text: string) => {
+    voice.unlockAudio();
     void handleAssistantReplyRef(text, voice.speak, voice.setAssistantState);
   };
 
@@ -254,6 +255,7 @@ export default function App() {
   }, [draft.confirmed, draft.destinationCode, draft.sourceCode]);
 
   const handleConfirmJourney = () => {
+    voice.unlockAudio();
     setDraft((prev) => ({ ...prev, confirmed: true }));
     setSelectedTrain(null);
     setPlatformAlert(null);
@@ -282,6 +284,7 @@ export default function App() {
   };
 
   const handleQuickCorridor = (sourceCode: string, destinationCode: string) => {
+    voice.unlockAudio();
     const tomorrowLabel =
       language === 'hi' ? 'कल' : language === 'ta' ? 'நாளை' : 'Tomorrow';
     setDraft({
@@ -319,6 +322,7 @@ export default function App() {
   };
 
   const handleSelectTrain = (train: DemoTrain) => {
+    voice.unlockAudio();
     setSelectedTrain(train);
     setCurrentPlatform(train.defaultPlatform);
     setPlatformAlert(null);
@@ -370,6 +374,7 @@ export default function App() {
 
   const handleSimulatePlatformChange = () => {
     if (!selectedTrain) return;
+    voice.unlockAudio();
     const prevPf = currentPlatform;
     const nextPf =
       prevPf === selectedTrain.defaultPlatform
@@ -972,7 +977,10 @@ export default function App() {
         <SmartHelpSection
           t={t}
           recentJourneys={recentJourneys}
-          onSpeakGuidance={voice.speak}
+          onSpeakGuidance={(txt) => {
+            voice.unlockAudio();
+            voice.speak(txt);
+          }}
           onSelectRecentJourney={() => {
             scrollToWorkspace();
           }}

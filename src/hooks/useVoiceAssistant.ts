@@ -40,6 +40,10 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
+// Tiny 44-byte silent WAV used to unlock HTMLAudioElement inside a user gesture
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
   const win = window as unknown as {
@@ -49,11 +53,10 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
-function splitIntoSpeechChunks(text: string, maxLen = 120): string[] {
-  const cleaned = text.replace(/\s+/g, ' ').trim();
+function splitIntoSpeechChunks(text: string, maxLen = 105): string[] {
+  const cleaned = text.replace(/[*_`#]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return [];
 
-  // Split by sentence-ending punctuation first
   const rawSentences = cleaned.split(/(?<=[.!?।])\s+/);
   const chunks: string[] = [];
 
@@ -63,7 +66,6 @@ function splitIntoSpeechChunks(text: string, maxLen = 120): string[] {
       continue;
     }
 
-    // Sub-split long sentences on commas/semicolons/colons
     const clauses = sentence.split(/(?<=[,;:])\s+/);
     let current = '';
     for (const clause of clauses) {
@@ -75,7 +77,6 @@ function splitIntoSpeechChunks(text: string, maxLen = 120): string[] {
       }
     }
     if (current.trim()) {
-      // If a single clause is still very long, split by word boundary
       if (current.length > maxLen) {
         const words = current.split(' ');
         let buf = '';
@@ -95,6 +96,31 @@ function splitIntoSpeechChunks(text: string, maxLen = 120): string[] {
   }
 
   return chunks.filter(Boolean);
+}
+
+function splitForNeuralTts(text: string): string[] {
+  const cleaned = text.replace(/[*_`#]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= 210) return [cleaned];
+
+  // Play the first sentence immediately for low latency, then combine remaining sentences
+  const sentences = cleaned.split(/(?<=[.!?।])\s+/);
+  if (sentences.length <= 1) return [cleaned];
+
+  const batches: string[] = [];
+  batches.push(sentences[0]);
+  let buf = '';
+  for (let i = 1; i < sentences.length; i++) {
+    const s = sentences[i];
+    if (buf && (buf + ' ' + s).length > 340) {
+      batches.push(buf);
+      buf = s;
+    } else {
+      buf = buf ? `${buf} ${s}` : s;
+    }
+  }
+  if (buf) batches.push(buf);
+  return batches;
 }
 
 function normalizeLangTag(tag: string): string {
@@ -136,7 +162,7 @@ function findBestVoiceForLanguage(
     else if (vLang.startsWith(`${langCode}-`)) score += 12;
     if (/google|microsoft|apple|natural|online/i.test(v.name)) score += 10;
     if (langCode === 'en' && vLang === 'en-in') score += 8;
-    if (!v.localService) score += 3; // cloud voices usually have cleaner accent
+    if (!v.localService) score += 3;
     return score;
   };
 
@@ -164,12 +190,16 @@ export function useVoiceAssistant(
   const lastSpokenTextRef = useRef<string>('');
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const speakSessionRef = useRef<number>(0);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  const persistentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUnlockedRef = useRef<boolean>(false);
+  const activeAudioUrlsRef = useRef<string[]>([]);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const watchdogTimerRef = useRef<number | null>(null);
+  const startCheckTimerRef = useRef<number | null>(null);
   const startSpeakTimerRef = useRef<number | null>(null);
   const resumeIntervalRef = useRef<number | null>(null);
+  const speechRateRef = useRef<number>(speechRate);
+  speechRateRef.current = speechRate;
 
   const onFinalRef = useRef(onFinalTranscript);
   onFinalRef.current = onFinalTranscript;
@@ -177,10 +207,53 @@ export function useVoiceAssistant(
   const langConfig =
     SUPPORTED_LANGUAGES.find((l) => l.code === language) ?? SUPPORTED_LANGUAGES[0];
 
+  const getOrCreateAudioElement = useCallback((): HTMLAudioElement | null => {
+    if (typeof window === 'undefined') return null;
+    if (!persistentAudioRef.current) {
+      persistentAudioRef.current = new Audio();
+      persistentAudioRef.current.preload = 'auto';
+    }
+    return persistentAudioRef.current;
+  }, []);
+
+  const unlockAudio = useCallback(() => {
+    if (audioUnlockedRef.current) return;
+    const audio = getOrCreateAudioElement();
+    if (!audio) return;
+    try {
+      audio.src = SILENT_WAV_DATA_URI;
+      audio.volume = 0.01;
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.volume = 1;
+          audioUnlockedRef.current = true;
+        }).catch(() => {
+          audio.volume = 1;
+        });
+      }
+    } catch {
+      audio.volume = 1;
+    }
+  }, [getOrCreateAudioElement]);
+
+  // Keep playbackRate synced if user changes voice speed mid-playback
+  useEffect(() => {
+    if (persistentAudioRef.current && isSpeaking) {
+      persistentAudioRef.current.playbackRate = speechRate;
+    }
+  }, [speechRate, isSpeaking]);
+
   const clearPlaybackTimers = useCallback(() => {
     if (watchdogTimerRef.current !== null) {
       window.clearTimeout(watchdogTimerRef.current);
       watchdogTimerRef.current = null;
+    }
+    if (startCheckTimerRef.current !== null) {
+      window.clearTimeout(startCheckTimerRef.current);
+      startCheckTimerRef.current = null;
     }
     if (startSpeakTimerRef.current !== null) {
       window.clearTimeout(startSpeakTimerRef.current);
@@ -192,21 +265,22 @@ export function useVoiceAssistant(
     }
   }, []);
 
-  const cleanupAudioElement = useCallback(() => {
-    if (audioRef.current) {
+  const cleanupAudioPlayback = useCallback(() => {
+    if (persistentAudioRef.current) {
       try {
-        audioRef.current.pause();
-        audioRef.current.onended = null;
-        audioRef.current.onerror = null;
-        audioRef.current.src = '';
+        persistentAudioRef.current.onended = null;
+        persistentAudioRef.current.onerror = null;
+        persistentAudioRef.current.onplay = null;
+        persistentAudioRef.current.pause();
+        persistentAudioRef.current.removeAttribute('src');
+        persistentAudioRef.current.load();
       } catch {
         // ignore
       }
-      audioRef.current = null;
     }
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
+    while (activeAudioUrlsRef.current.length > 0) {
+      const url = activeAudioUrlsRef.current.pop();
+      if (url) URL.revokeObjectURL(url);
     }
   }, []);
 
@@ -234,13 +308,13 @@ export function useVoiceAssistant(
       ttsAbortRef.current.abort();
       ttsAbortRef.current = null;
     }
-    cleanupAudioElement();
+    cleanupAudioPlayback();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsSpeaking(false);
     setAssistantState((prev) => (prev === 'responding' ? 'completed' : prev));
-  }, [cleanupAudioElement, clearPlaybackTimers]);
+  }, [cleanupAudioPlayback, clearPlaybackTimers]);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
@@ -280,7 +354,6 @@ export function useVoiceAssistant(
         langConfig.speechLang,
       );
 
-      // Avoid speaking Tamil or Hindi Unicode through a mismatched English voice
       if ((langConfig.code === 'ta' || langConfig.code === 'hi') && voices.length > 0 && !matchedVoice) {
         setTtsNotice(
           langConfig.code === 'ta'
@@ -292,41 +365,50 @@ export function useVoiceAssistant(
         return;
       }
 
-      const chunks = splitIntoSpeechChunks(text, 120);
+      const chunks = splitIntoSpeechChunks(text, 105);
       if (chunks.length === 0) {
         setIsSpeaking(false);
         setAssistantState('completed');
         return;
       }
 
+      if (synth.paused) {
+        synth.resume();
+      }
       synth.cancel();
 
-      // Chrome resume keepalive prevents the ~15s speechSynthesis silent pause bug
       resumeIntervalRef.current = window.setInterval(() => {
         if (speakSessionRef.current !== sessionId) return;
-        if (synth.speaking && synth.paused) {
+        if (synth.paused) {
           synth.resume();
         }
-      }, 3500);
+      }, 2500);
+
+      const finishAll = () => {
+        if (speakSessionRef.current !== sessionId) return;
+        clearPlaybackTimers();
+        setIsSpeaking(false);
+        setAssistantState('completed');
+      };
 
       const speakChunk = (index: number) => {
         if (speakSessionRef.current !== sessionId) return;
         if (index >= chunks.length) {
-          clearPlaybackTimers();
-          setIsSpeaking(false);
-          setAssistantState('completed');
+          finishAll();
           return;
         }
 
         const chunkText = chunks[index];
         const utterance = new SpeechSynthesisUtterance(chunkText);
         utterance.lang = matchedVoice?.lang || langConfig.speechLang;
-        utterance.rate = speechRate;
+        utterance.rate = speechRateRef.current;
         if (matchedVoice) {
           utterance.voice = matchedVoice;
         }
 
+        let started = false;
         let settled = false;
+
         const finishChunk = () => {
           if (settled || speakSessionRef.current !== sessionId) return;
           settled = true;
@@ -334,32 +416,50 @@ export function useVoiceAssistant(
             window.clearTimeout(watchdogTimerRef.current);
             watchdogTimerRef.current = null;
           }
+          if (startCheckTimerRef.current !== null) {
+            window.clearTimeout(startCheckTimerRef.current);
+            startCheckTimerRef.current = null;
+          }
           speakChunk(index + 1);
         };
 
-        // Safety watchdog ensures a missed onend never leaves the assistant stuck mid-answer
-        const watchdogMs = Math.max(6500, Math.min(18000, (chunkText.length * 165) / speechRate));
+        // If browser silently blocks or drops speechSynthesis, recover in 1.6s instead of hanging
+        startCheckTimerRef.current = window.setTimeout(() => {
+          if (settled || speakSessionRef.current !== sessionId) return;
+          if (!started && !synth.speaking && !synth.pending) {
+            synth.cancel();
+            finishAll();
+          }
+        }, 1600);
+
+        const watchdogMs = Math.max(
+          4500,
+          Math.min(10500, (chunkText.length * 115) / speechRateRef.current),
+        );
         watchdogTimerRef.current = window.setTimeout(finishChunk, watchdogMs);
 
         utterance.onstart = () => {
           if (speakSessionRef.current !== sessionId) return;
+          started = true;
           setIsSpeaking(true);
           setAssistantState('responding');
         };
         utterance.onend = finishChunk;
         utterance.onerror = finishChunk;
 
+        if (synth.paused) {
+          synth.resume();
+        }
         setIsSpeaking(true);
         setAssistantState('responding');
         synth.speak(utterance);
       };
 
-      // Small delay after cancel() avoids Chromium dropping the newly queued utterance
       startSpeakTimerRef.current = window.setTimeout(() => {
         speakChunk(0);
-      }, 50);
+      }, 35);
     },
-    [clearPlaybackTimers, langConfig.code, langConfig.speechLang, speechRate, ttsSupported],
+    [clearPlaybackTimers, langConfig.code, langConfig.speechLang, ttsSupported],
   );
 
   const speak = useCallback(
@@ -368,7 +468,6 @@ export function useVoiceAssistant(
       lastSpokenTextRef.current = text;
       setTtsNotice(null);
 
-      // Cancel any prior audio or synthesis cleanly
       speakSessionRef.current += 1;
       const sessionId = speakSessionRef.current;
       clearPlaybackTimers();
@@ -376,7 +475,7 @@ export function useVoiceAssistant(
         ttsAbortRef.current.abort();
         ttsAbortRef.current = null;
       }
-      cleanupAudioElement();
+      cleanupAudioPlayback();
       if (ttsSupported) {
         window.speechSynthesis.cancel();
       }
@@ -386,85 +485,132 @@ export function useVoiceAssistant(
         return;
       }
 
-      // Use server neural TTS (Gemini TTS) for authentic Tamil/Hindi/Indian English accents
+      const batches = splitForNeuralTts(text);
+      if (batches.length === 0) {
+        setIsSpeaking(false);
+        setAssistantState('completed');
+        return;
+      }
+
       const controller = new AbortController();
       ttsAbortRef.current = controller;
-      const timeoutId = window.setTimeout(() => controller.abort(), 8500);
 
-      setIsSpeaking(true);
-      setAssistantState('responding');
-
-      fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language }),
-        signal: controller.signal,
-      })
-        .then(async (res) => {
-          window.clearTimeout(timeoutId);
-          if (speakSessionRef.current !== sessionId) return;
-          if (!res.ok) {
-            throw new Error('Neural TTS unavailable');
-          }
+      const fetchTtsBlob = async (batchText: string): Promise<string> => {
+        const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+        try {
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: batchText, language }),
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error('Neural TTS unavailable');
           const blob = await res.blob();
-          if (speakSessionRef.current !== sessionId || blob.size < 64) {
-            throw new Error('Empty audio');
-          }
+          if (blob.size < 64) throw new Error('Empty audio');
           const url = URL.createObjectURL(blob);
-          audioUrlRef.current = url;
-          const audio = new Audio(url);
-          audio.playbackRate = speechRate;
-          audioRef.current = audio;
-
-          let completed = false;
-          const finishAudio = () => {
-            if (completed || speakSessionRef.current !== sessionId) return;
-            completed = true;
-            clearPlaybackTimers();
-            cleanupAudioElement();
-            setIsSpeaking(false);
-            setAssistantState('completed');
-          };
-
-          audio.onended = finishAudio;
-          audio.onerror = () => {
-            if (completed || speakSessionRef.current !== sessionId) return;
-            completed = true;
-            clearPlaybackTimers();
-            cleanupAudioElement();
-            speakWithBrowserSynthesis(text, sessionId);
-          };
-
-          // Safety watchdog in case audio element stalls on ended event
-          const maxAudioMs = Math.max(12000, Math.min(45000, (text.length * 150) / speechRate));
-          watchdogTimerRef.current = window.setTimeout(finishAudio, maxAudioMs);
-
-          await audio.play();
-        })
-        .catch(() => {
+          activeAudioUrlsRef.current.push(url);
+          return url;
+        } finally {
           window.clearTimeout(timeoutId);
+        }
+      };
+
+      // Prefetch all batches in parallel so multi-sentence audio plays seamlessly with no gaps
+      const batchPromises = batches.map((b) => fetchTtsBlob(b));
+
+      const playBatchIndex = async (idx: number) => {
+        if (speakSessionRef.current !== sessionId) return;
+        if (idx >= batchPromises.length) {
+          clearPlaybackTimers();
+          cleanupAudioPlayback();
+          setIsSpeaking(false);
+          setAssistantState('completed');
+          return;
+        }
+
+        try {
+          const url = await batchPromises[idx];
           if (speakSessionRef.current !== sessionId) return;
-          speakWithBrowserSynthesis(text, sessionId);
-        });
+
+          const audio = getOrCreateAudioElement();
+          if (!audio) throw new Error('Audio unsupported');
+
+          await new Promise<void>((resolve, reject) => {
+            if (speakSessionRef.current !== sessionId) {
+              resolve();
+              return;
+            }
+            let settled = false;
+            const done = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              clearPlaybackTimers();
+              audio.onended = null;
+              audio.onerror = null;
+              audio.onplay = null;
+              if (ok) resolve();
+              else reject(new Error('Audio playback failed'));
+            };
+
+            audio.onplay = () => {
+              if (speakSessionRef.current !== sessionId) return;
+              setIsSpeaking(true);
+              setAssistantState('responding');
+            };
+            audio.onended = () => done(true);
+            audio.onerror = () => done(false);
+
+            const batchLen = batches[idx].length;
+            const maxMs = Math.max(8000, Math.min(28000, (batchLen * 140) / speechRateRef.current));
+            watchdogTimerRef.current = window.setTimeout(() => done(true), maxMs);
+
+            audio.src = url;
+            audio.volume = 1;
+            audio.playbackRate = speechRateRef.current;
+
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(() => done(false));
+            }
+          });
+
+          if (speakSessionRef.current === sessionId) {
+            await playBatchIndex(idx + 1);
+          }
+        } catch {
+          if (speakSessionRef.current !== sessionId) return;
+          clearPlaybackTimers();
+          cleanupAudioPlayback();
+          // Fallback to browser synthesis for any remaining text
+          const remaining = batches.slice(idx).join(' ');
+          speakWithBrowserSynthesis(remaining, sessionId);
+        }
+      };
+
+      // Keep state as processing until audio actually starts playing, then switch to responding
+      setAssistantState('processing');
+      void playBatchIndex(0);
     },
     [
       aiAvailable,
-      cleanupAudioElement,
+      cleanupAudioPlayback,
       clearPlaybackTimers,
+      getOrCreateAudioElement,
       language,
       speakWithBrowserSynthesis,
-      speechRate,
       ttsSupported,
     ],
   );
 
   const repeatLast = useCallback(() => {
+    unlockAudio();
     if (lastSpokenTextRef.current) {
       speak(lastSpokenTextRef.current);
     }
-  }, [speak]);
+  }, [speak, unlockAudio]);
 
   const startListening = useCallback(() => {
+    unlockAudio();
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setAssistantState('error');
@@ -536,7 +682,6 @@ export function useVoiceAssistant(
                 : 'Speech recognition for this language is not supported in this browser. Please type below.',
           );
         } else if (event.error === 'no-speech' || event.error === 'aborted') {
-          // If interim words were already captured before abort/end, let onend submit them
           if (!latestCombined) {
             setAssistantState('error');
             setMicError(
@@ -571,7 +716,6 @@ export function useVoiceAssistant(
       rec.onend = () => {
         recognitionRef.current = null;
         if (submitted) return;
-        // Include interim transcript if browser ended before promoting last phrase to isFinal
         const cleaned = (latestFinal || latestCombined).trim();
         if (cleaned) {
           submitted = true;
@@ -596,7 +740,7 @@ export function useVoiceAssistant(
       setAssistantState('error');
       setMicError('Unable to start microphone. Please use text input below.');
     }
-  }, [langConfig.speechLang, language, stopSpeaking]);
+  }, [langConfig.speechLang, language, stopSpeaking, unlockAudio]);
 
   useEffect(() => {
     return () => {
@@ -605,7 +749,7 @@ export function useVoiceAssistant(
       if (ttsAbortRef.current) {
         ttsAbortRef.current.abort();
       }
-      cleanupAudioElement();
+      cleanupAudioPlayback();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -617,7 +761,7 @@ export function useVoiceAssistant(
         window.speechSynthesis.cancel();
       }
     };
-  }, [cleanupAudioElement, clearPlaybackTimers]);
+  }, [cleanupAudioPlayback, clearPlaybackTimers]);
 
   return {
     assistantState,
@@ -634,5 +778,6 @@ export function useVoiceAssistant(
     speak,
     stopSpeaking,
     repeatLast,
+    unlockAudio,
   };
 }

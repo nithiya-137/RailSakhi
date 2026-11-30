@@ -35,6 +35,23 @@ function getGeminiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
+let aiTtsClient: GoogleGenAI | null = null;
+function getGeminiTtsClient(): GoogleGenAI | null {
+  if (!hasValidGeminiKey()) return null;
+  if (!aiTtsClient) {
+    aiTtsClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return aiTtsClient;
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
@@ -186,14 +203,18 @@ async function startServer() {
 
   app.post('/api/tts', async (req, res) => {
     try {
-      const client = getGeminiClient();
+      const client = getGeminiTtsClient();
       if (!client) {
         res.status(503).json({ fallback: true, error: 'Neural TTS unavailable without API key.' });
         return;
       }
 
       const body = req.body as { text?: string; language?: LanguageCode };
-      const text = typeof body?.text === 'string' ? body.text.trim() : '';
+      const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+      const text = rawText
+        .replace(/[*_`#]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const language: LanguageCode =
         body?.language === 'hi' || body?.language === 'ta' ? body.language : 'en';
 
@@ -209,33 +230,46 @@ async function startServer() {
             ? 'Warm, calm, clear native Hindi speaker (hi-IN) with natural pronunciation and unhurried pace'
             : 'Warm, calm, reassuring Indian English speaker (en-IN) with clear articulation';
 
-      const ttsResponse = await withTimeout(
-        client.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: text.slice(0, 900),
-                  speechMetadata: {
-                    style: stylePrompt,
-                  },
+      const callTts = async (withMetadata: boolean) => {
+        const part = withMetadata
+          ? {
+              text: text.slice(0, 900),
+              speechMetadata: {
+                style: stylePrompt,
+              },
+            }
+          : {
+              text:
+                language === 'ta'
+                  ? `Speak naturally in Tamil: ${text.slice(0, 900)}`
+                  : language === 'hi'
+                    ? `Speak naturally in Hindi: ${text.slice(0, 900)}`
+                    : text.slice(0, 900),
+            };
+
+        return withTimeout(
+          client.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [{ role: 'user', parts: [part] }],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Kore' },
                 },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: 'Kore' },
               },
             },
-          },
-        }),
-        9000,
-      );
+          }),
+          12000,
+        );
+      };
+
+      let ttsResponse;
+      try {
+        ttsResponse = await callTts(true);
+      } catch {
+        ttsResponse = await callTts(false);
+      }
 
       const base64Audio =
         ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -248,8 +282,10 @@ async function startServer() {
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'no-store');
       res.send(wavBuffer);
-    } catch {
-      res.status(503).json({ fallback: true, error: 'TTS synthesis fallback triggered.' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('TTS synthesis error:', msg);
+      res.status(503).json({ fallback: true, error: `TTS synthesis fallback triggered: ${msg}` });
     }
   });
 
